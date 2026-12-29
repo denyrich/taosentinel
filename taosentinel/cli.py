@@ -6,12 +6,19 @@ from .providers import load_snapshot, tao_price_usd, chain_status, ProviderError
 
 DEFAULT = "data/sample_snapshot.json"
 
+def _safe(raw, key):
+    try:
+        x = float(raw.get(key) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return x if x == x and abs(x) != float("inf") and x > 0 else 0.0
+
 def _table(rows):
     print(f"{'SN':>4} {'name':<22} {'score':>6} {'gr':<3} {'emis%':>7} {'pool τ':>10} {'price τ':>9} alerts")
     for s, raw in rows:
         print(f"{s.netuid:>4} {s.name[:22]:<22} {s.score:>6} {s.grade:<3} "
-              f"{float(raw.get('emission_pct') or 0):>7.3f} {float(raw.get('pool_tao') or 0):>10,.0f} "
-              f"{float(raw.get('price_tao') or 0):>9.4f} {len(s.alerts)}")
+              f"{_safe(raw, 'emission_pct'):>7.3f} {_safe(raw, 'pool_tao'):>10,.0f} "
+              f"{_safe(raw, 'price_tao'):>9.4f} {len(s.alerts)}")
 
 def cmd_analyze(a):
     snap = load_snapshot(a.snapshot)
@@ -40,7 +47,7 @@ def cmd_diff(a):
     alerts = diff_snapshots(load_snapshot(a.old), load_snapshot(a.new))
     for x in alerts: print(f"[{x.severity.upper():8}] SN{x.netuid:<4} {x.code:<20} {x.message}")
     print(f"\n{len(alerts)} change alert(s)")
-    return 0
+    return 1 if any(x.severity == "critical" for x in alerts) else 0
 
 def cmd_report(a):
     snap = load_snapshot(a.snapshot); scored = analyze(snap)
@@ -49,8 +56,11 @@ def cmd_report(a):
     rows = "".join(
         f"<tr><td>{s.netuid}</td><td>{html.escape(s.name)}</td><td>{s.score}</td><td>{s.grade}</td>"
         f"<td>{html.escape(', '.join(x.code for x in s.alerts) or '—')}</td></tr>" for s in scored)
-    price_line = (f"TAO ${price['usd']:,.2f} ({price['usd_24h_change']:+.2f}% 24h, CoinGecko public)"
-                  if price else "TAO price unavailable (offline)")
+    change = price.get("usd_24h_change") if price else None
+    price_line = (f"TAO ${price['usd']:,.2f} ({change:+.2f}% 24h, CoinGecko public)"
+                  if price and isinstance(change, (int, float))
+                  else f"TAO ${price['usd']:,.2f} (CoinGecko public)" if price
+                  else "TAO price unavailable (offline)")
     doc = (f"<!doctype html><meta charset=utf-8><title>TaoSentinel report</title>"
            f"<style>body{{font-family:system-ui;margin:2rem;background:#0b0f14;color:#e6edf3}}"
            f"table{{border-collapse:collapse}}td,th{{border:1px solid #30363d;padding:.4rem .7rem}}</style>"
@@ -86,8 +96,10 @@ def main(argv=None):
     sub.add_parser("price").set_defaults(fn=cmd_price)
     sp = sub.add_parser("chain"); sp.add_argument("--timeout", type=float, default=10); sp.set_defaults(fn=cmd_chain)
     a = p.parse_args(argv)
+    if getattr(a, "limit", 1) < 1:
+        print("error: --limit must be >= 1", file=sys.stderr); return 2
     try: return a.fn(a)
-    except (ProviderError, FileNotFoundError) as e:
+    except (ProviderError, FileNotFoundError, ValueError, KeyError, TypeError) as e:
         print(f"error: {e}", file=sys.stderr); return 2
 
 if __name__ == "__main__":

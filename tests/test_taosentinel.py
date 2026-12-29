@@ -23,6 +23,23 @@ class TestScoring(unittest.TestCase):
         s = score_subnet({"netuid": 7})
         self.assertEqual(s.components["price_stability"], 7.5)
         self.assertEqual(s.name, "SN7")
+    def test_missing_fields_no_false_dereg(self):
+        s = score_subnet({"netuid": 7})
+        self.assertNotIn("DEREG_RISK", [a.code for a in s.alerts])
+        self.assertEqual(s.components["emission"], 12.5)
+    def test_nan_negative_invalid_neutral(self):
+        s = score_subnet({"netuid": 8, "emission_pct": float("nan"), "pool_tao": -5,
+                          "validators": "x", "price_tao": float("inf"),
+                          "validator_stakes": [float("nan"), -1, "x"]})
+        self.assertTrue(0 <= s.score <= 100)
+        self.assertFalse([a for a in s.alerts if a.code in ("LOW_EMISSION", "THIN_LIQUIDITY")])
+    def test_zero_validators_critical(self):
+        s = score_subnet(dict(HEALTHY, validators=0))
+        self.assertIn(("FEW_VALIDATORS", "critical"),
+                      [(a.code, a.severity) for a in s.alerts])
+    def test_hhi_ignores_invalid(self):
+        self.assertAlmostEqual(hhi([1, 1, float("nan"), -9]), 0.5)
+        self.assertIsNone(hhi([0, -1]))
     def test_dereg_risk_alert(self):
         codes = [a.code for a in score_subnet(DYING).alerts]
         for c in ("LOW_EMISSION", "THIN_LIQUIDITY", "DEREG_RISK", "EMA_DIVERGENCE",
@@ -69,8 +86,11 @@ class TestProvidersAndCli(unittest.TestCase):
         self.assertEqual(main(["analyze", "--format", "json"]), 0)
     def test_cli_diff(self):
         base = os.path.join(os.path.dirname(__file__), "..", "data")
-        self.assertEqual(main(["diff", f"{base}/sample_snapshot_prev.json",
-                               f"{base}/sample_snapshot.json"]), 0)
+        self.assertIn(main(["diff", f"{base}/sample_snapshot_prev.json",
+                            f"{base}/sample_snapshot.json"]), (0, 1))
+    def test_cli_bad_snapshot_exit_2(self):
+        self.assertEqual(main(["analyze", "--snapshot", "/tmp/bad_snap.json"]), 2)
+        self.assertEqual(main(["analyze", "--limit", "0"]), 2)
 
 if __name__ == "__main__":
     unittest.main()

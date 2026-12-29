@@ -53,10 +53,21 @@ def chain_status(timeout=10) -> dict:
             "subnet_to_prune": prune, "source": "finney-rpc-public"}
 
 def load_snapshot(path) -> list[dict]:
-    with open(path) as f: data = json.load(f)
-    rows = data["subnets"] if isinstance(data, dict) else data
+    try:
+        with open(path) as f: data = json.load(f)
+    except json.JSONDecodeError as e:
+        raise ProviderError(f"{path}: invalid JSON: {e}") from e
+    rows = data.get("subnets") if isinstance(data, dict) else data
     if not isinstance(rows, list) or not rows:
         raise ProviderError(f"{path}: expected non-empty subnet list")
+    seen = set()
     for r in rows:
-        if "netuid" not in r: raise ProviderError(f"{path}: row missing netuid: {r!r}")
+        if not isinstance(r, dict) or "netuid" not in r:
+            raise ProviderError(f"{path}: row missing netuid: {r!r}")
+        uid = r["netuid"]
+        if isinstance(uid, bool) or not isinstance(uid, int) or uid < 0:
+            raise ProviderError(f"{path}: invalid netuid: {uid!r}")
+        if uid in seen:
+            raise ProviderError(f"{path}: duplicate netuid: {uid}")
+        seen.add(uid)
     return rows
